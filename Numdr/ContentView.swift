@@ -49,11 +49,6 @@ class NumdrViewModel: ObservableObject {
     @Published var isItalic = false
     @Published var isUnderline = false
     
-    // Entitlements
-    // Keep names but semantics: isProUnlocked == Licensed; isProAvailable == Trial active OR Licensed
-    @Published var isProUnlocked: Bool = false
-    @Published var isProAvailable: Bool = false
-    
     enum LabelMode: String, CaseIterable {
         case numbers = "Numbers"
         case customText = "Custom Text"
@@ -83,13 +78,6 @@ class NumdrViewModel: ObservableObject {
     init() {
         loadHistory()
         loadDefaultDirectory()
-        isProUnlocked = UserDefaults.standard.bool(forKey: "NumdrProUnlocked")
-        updateProAvailability(isTrialActive: TrialManager().isTrialActive)
-    }
-    
-    func updateProAvailability(isTrialActive: Bool) {
-        // Available if still in trial or already licensed
-        isProAvailable = isTrialActive || isProUnlocked
     }
     
     func selectFile() { showImporter = true }
@@ -121,8 +109,7 @@ class NumdrViewModel: ObservableObject {
                 inputURL: inputURL, outputURL: outputURL, position: self.position,
                 alternateSides: self.alternateSides, baseFontSize: self.fontSize,
                 isBold: self.isBold, isItalic: self.isItalic, isUnderline: self.isUnderline,
-                labelMode: labelMode, customLabelText: customText, fontName: fontName,
-                isProAvailable: self.isProAvailable
+                labelMode: labelMode, customLabelText: customText, fontName: fontName
             )
             
             DispatchQueue.main.async {
@@ -187,8 +174,6 @@ class NumdrViewModel: ObservableObject {
 // MARK: - Main Layout View
 struct ContentView: View {
     @StateObject private var viewModel = NumdrViewModel()
-    @StateObject private var license = LicenseManager()
-    @StateObject private var trial = TrialManager()
     
     // Sidebar legal sheets
     @State private var showPrivacy = false
@@ -228,26 +213,11 @@ struct ContentView: View {
                 Color.mainCream.ignoresSafeArea()
                 
                 switch viewModel.selectedNav {
-                case .home, .none: HomeView(viewModel: viewModel, license: license, trial: trial)
+                case .home, .none: HomeView(viewModel: viewModel)
                 case .history: HistoryView(viewModel: viewModel)
-                case .settings: SettingsView(viewModel: viewModel, license: license, trial: trial)
+                case .settings: SettingsView(viewModel: viewModel)
                 }
             }
-        }
-        .onAppear {
-            trial.startTrialIfNeeded()
-            trial.updateDaysRemaining()
-        }
-        .onReceive(license.$isProUnlocked) { _ in
-            viewModel.isProUnlocked = license.isProUnlocked
-            viewModel.updateProAvailability(isTrialActive: trial.isTrialActive)
-        }
-        .onReceive(trial.$daysRemaining) { _ in
-            viewModel.updateProAvailability(isTrialActive: trial.isTrialActive)
-        }
-        .sheet(isPresented: $license.isPresentingPaywall) {
-            PaywallView(license: license)
-                .frame(minWidth: 420, minHeight: 520)
         }
         .sheet(isPresented: $showPrivacy) {
             LegalTextView(
@@ -264,7 +234,7 @@ Numdr processes your PDFs entirely on your Mac. Your documents never leave your 
                 title: "Terms & Conditions",
                 text:
 """
-By using Numdr, you agree that the app operates locally on your Mac. PDFs and related processing remain private and local to your device and are not uploaded or stored on external servers. A 7‑day trial is provided from first launch. After the trial, you must activate a Lemon Squeezy license key to continue using the app. Purchases are handled by Lemon Squeezy and subject to their terms and policies. License validation may contact Lemon Squeezy’s servers; your PDFs are never uploaded.
+By using Numdr, you agree that the app operates locally on your Mac. PDFs and related processing remain private and local to your device and are not uploaded or stored on external servers.
 """
             )
             .frame(minWidth: 520, minHeight: 420)
@@ -276,8 +246,6 @@ By using Numdr, you agree that the app operates locally on your Mac. PDFs and re
 // MARK: - Home View
 struct HomeView: View {
     @ObservedObject var viewModel: NumdrViewModel
-    @ObservedObject var license: LicenseManager
-    @ObservedObject var trial: TrialManager
     
     var body: some View {
         VStack(spacing: 0) {
@@ -298,7 +266,7 @@ struct HomeView: View {
                     DropZoneView(viewModel: viewModel)
                     
                     if viewModel.selectedFileURL != nil {
-                        SettingsPanelView(viewModel: viewModel, license: license, trial: trial)
+                        SettingsPanelView(viewModel: viewModel)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -485,8 +453,6 @@ struct TabToggle: View {
 
 struct SettingsPanelView: View {
     @ObservedObject var viewModel: NumdrViewModel
-    @ObservedObject var license: LicenseManager
-    @ObservedObject var trial: TrialManager
     
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -553,7 +519,7 @@ struct SettingsPanelView: View {
                 .cornerRadius(16)
             }
             
-            // Custom Labels (Trial/Licensed gating)
+            // Custom Labels
             VStack(alignment: .leading, spacing: 12) {
                 Label("Custom Labels", systemImage: "textformat")
                     .font(.system(size: 14, weight: .heavy))
@@ -584,12 +550,6 @@ struct SettingsPanelView: View {
                             RoundedRectangle(cornerRadius: 8)
                                 .stroke(Color.black.opacity(0.15), lineWidth: 1)
                         )
-                        
-                        if !viewModel.isProAvailable {
-                            Button("Buy License") { license.showPaywall() }
-                                .buttonStyle(.link)
-                                .foregroundColor(.classicBlue)
-                        }
                     }
                     
                     if viewModel.labelMode == .customText {
@@ -607,8 +567,6 @@ struct SettingsPanelView: View {
                                     .padding(8)
                                     .padding(.horizontal, 4)
                                     .foregroundColor(.black)
-                                    .disabled(!viewModel.isProAvailable)
-                                    .opacity(viewModel.isProAvailable ? 1.0 : 0.45)
                             }
                             .background(Color.white)
                             .cornerRadius(8)
@@ -616,10 +574,6 @@ struct SettingsPanelView: View {
                                 RoundedRectangle(cornerRadius: 8)
                                     .stroke(Color.black.opacity(0.15), lineWidth: 1)
                             )
-                            
-                            if !viewModel.isProAvailable {
-                                TrialBadge()
-                            }
                         }
                         
                         // Font picker
@@ -629,19 +583,8 @@ struct SettingsPanelView: View {
                                 selectedFontName: $viewModel.selectedFontName,
                                 availableFonts: NSFontManager.shared.availableFonts.sorted()
                             )
-                            .disabled(!viewModel.isProAvailable)
-                            .opacity(viewModel.isProAvailable ? 1.0 : 0.45)
-                            
-                            if !viewModel.isProAvailable {
-                                TrialBadge()
-                            }
                         }
                     }
-                    
-                    Text(viewModel.isProUnlocked ? "Licensed version active." :
-                         (trialStatusText(days: trial.daysRemaining)))
-                        .font(.footnote)
-                        .foregroundColor(.black.opacity(0.75))
                 }
                 .padding(16)
                 .background(Color.darkCream)
@@ -651,13 +594,6 @@ struct SettingsPanelView: View {
         }
     }
     
-    private func trialStatusText(days: Int) -> String {
-        if trial.isTrialActive {
-            return "Trial active. \(days) day\(days == 1 ? "" : "s") remaining."
-        } else {
-            return "Trial ended. Please buy a license to continue."
-        }
-    }
 }
 
 // Legacy FontPicker retained (unused by UI now)
@@ -897,8 +833,6 @@ struct HistoryView: View {
 
 struct SettingsView: View {
     @ObservedObject var viewModel: NumdrViewModel
-    @ObservedObject var license: LicenseManager
-    @ObservedObject var trial: TrialManager
     var body: some View {
         VStack(alignment: .center, spacing: 40) {
             VStack(spacing: 12) {
@@ -938,61 +872,6 @@ struct SettingsView: View {
                 .padding(20).background(Color.darkCream).cornerRadius(16)
             }
             .padding(.horizontal, 40)
-            VStack(spacing: 12) {
-                if license.isProUnlocked {
-                    Text("Licensed")
-                        .font(.headline)
-                        .foregroundColor(.black)
-                    Text("Thank you for your support!")
-                        .font(.subheadline)
-                        .foregroundColor(.black.opacity(0.6))
-                    Button {
-                        license.showPaywall()
-                    } label: {
-                        Text("Manage License")
-                            .font(.system(size: 14, weight: .semibold))
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .background(Color.classicBlue).foregroundColor(.white).cornerRadius(10)
-                    }
-                    .buttonStyle(.plain)
-                } else if trial.daysRemaining > 0 {
-                    Text("Trial: \(trial.daysRemaining) day\(trial.daysRemaining == 1 ? "" : "s") remaining")
-                        .font(.headline)
-                        .foregroundColor(.black)
-                    Text("Enjoy all features during your 7‑day trial.")
-                        .font(.subheadline)
-                        .foregroundColor(.black.opacity(0.6))
-                    Button {
-                        license.showPaywall()
-                    } label: {
-                        Text("Buy License")
-                            .font(.system(size: 14, weight: .semibold))
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .background(Color.classicBlue).foregroundColor(.white).cornerRadius(10)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Text("Trial ended")
-                        .font(.headline)
-                        .foregroundColor(.black)
-                    Text("Please buy a license to continue using the app.")
-                        .font(.subheadline)
-                        .foregroundColor(.black.opacity(0.6))
-                    Button {
-                        license.showPaywall()
-                    } label: {
-                        Text("Buy License")
-                            .font(.system(size: 14, weight: .semibold))
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .background(Color.classicBlue).foregroundColor(.white).cornerRadius(10)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding()
-            .background(Color.darkCream)
-            .cornerRadius(16)
-            .padding(.horizontal, 40)
             Spacer()
             VStack(spacing: 2) {
                 Text("Carveion Inc.")
@@ -1002,9 +881,6 @@ struct SettingsView: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.bottom, 16)
-        }
-        .onAppear {
-            trial.updateDaysRemaining()
         }
     }
 }
@@ -1023,35 +899,6 @@ struct VisualEffectView: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
         nsView.material = material
         nsView.blendingMode = blendingMode
-    }
-}
-
-// Badge for trial-locked areas
-struct TrialBadge: View {
-    var body: some View {
-        Text("TRIAL")
-            .font(.system(size: 11, weight: .black))
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(Color.black.opacity(0.85))
-            .foregroundColor(.white)
-            .cornerRadius(6)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.2), lineWidth: 0.5)
-            )
-    }
-}
-
-struct ProBadge: View {
-    var body: some View {
-        Text("PRO")
-            .font(.system(size: 11, weight: .black))
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(Color.black.opacity(0.85))
-            .foregroundColor(.white)
-            .cornerRadius(6)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.2), lineWidth: 0.5)
-            )
     }
 }
 
@@ -1097,8 +944,7 @@ struct PDFProcessor {
     static func addPageNumbers(
         inputURL: URL, outputURL: URL, position: NumdrViewModel.PagePosition,
         alternateSides: Bool, baseFontSize: CGFloat, isBold: Bool, isItalic: Bool, isUnderline: Bool,
-        labelMode: NumdrViewModel.LabelMode, customLabelText: String, fontName: String,
-        isProAvailable: Bool
+        labelMode: NumdrViewModel.LabelMode, customLabelText: String, fontName: String
     ) -> Bool {
         guard let pdf = PDFDocument(url: inputURL) else { return false }
         guard let context = CGContext(outputURL as CFURL, mediaBox: nil, nil) else { return false }
@@ -1112,7 +958,7 @@ struct PDFProcessor {
             
             // Label content
             let labelText: String
-            if isProAvailable, labelMode == .customText {
+            if labelMode == .customText {
                 labelText = customLabelText.isEmpty ? "\(i + 1)" : "\(customLabelText)\(i + 1)"
             } else {
                 labelText = "\(i + 1)"
@@ -1125,8 +971,8 @@ struct PDFProcessor {
             
             // Font
             var font: NSFont
-            if isProAvailable, let proFont = NSFont(name: fontName, size: pageFontSize) {
-                font = proFont
+            if let chosenFont = NSFont(name: fontName, size: pageFontSize) {
+                font = chosenFont
             } else {
                 font = NSFont.systemFont(ofSize: pageFontSize)
             }
